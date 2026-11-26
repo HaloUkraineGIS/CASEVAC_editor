@@ -27,6 +27,7 @@ import {
 } from '../lib/printLayout';
 import { jpegToPdf } from '../lib/printPdf';
 import { loadSvgImage } from '../lib/svgImage';
+import { loadSignatureImage } from '../lib/signatures';
 import {
   addSettlementsLayer,
   applyViewScale,
@@ -216,6 +217,19 @@ export function RouteMapExportModal({
       .catch((e) => console.warn('North arrow SVG error:', e));
   }, []);
 
+  // === Підпис медика, що обстежив маршрут, для блока «Складено» ===
+  const [signatureImg, setSignatureImg] = useState<HTMLImageElement | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setSignatureImg(null);
+    void loadSignatureImage(route.surveyedBy).then((img) => {
+      if (!cancelled) setSignatureImg(img);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [route.surveyedBy]);
+
   // === Основна карта (Main Map) ===
   const mainMapRef = useRef<HTMLDivElement>(null);
   const mainViewRef = useRef<MapView | null>(null);
@@ -402,6 +416,7 @@ export function RouteMapExportModal({
       dpi: 96,
       logo: logoImg,
       northArrow: northImg,
+      signature: signatureImg,
       legendSymbols: {
         facility: facilityLegendImage,
         start: startLegendImage,
@@ -445,6 +460,7 @@ export function RouteMapExportModal({
     insetScale,
     logoImg,
     northImg,
+    signatureImg,
     facilityLegendImage,
     startLegendImage,
     mapPanEnabled,
@@ -600,6 +616,7 @@ export function RouteMapExportModal({
         dpi: EXPORT_DPI,
         logo: logoImg,
         northArrow: northImg,
+        signature: signatureImg,
         legendSymbols: {
           facility: facilityLegendImage,
           start: startLegendImage,

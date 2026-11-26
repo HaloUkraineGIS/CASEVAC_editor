@@ -52,6 +52,8 @@ export interface SheetDrawOptions {
   northArrow?: CanvasImageSource | null;
   /** Символи точок для легенди; без них малюються стандартні позначки. */
   legendSymbols?: LegendSymbols;
+  /** Відсканований підпис медика для блока «Складено» (вже з прозорим фоном). */
+  signature?: CanvasImageSource | null;
 }
 
 const FONT_FAMILY = "'DM Sans', 'Segoe UI', Arial, sans-serif";
@@ -430,8 +432,14 @@ function drawScaleBar(ctx: CanvasRenderingContext2D, rect: RectMm, scale: number
 /**
  * Статичний підпис унизу аркуша: «Складено ______ Медичний працівник».
  * Дані маршруту тут навмисно не друкуються.
+ * Якщо передано відсканований підпис — малюється поверх лінії.
  */
-function drawStamp(ctx: CanvasRenderingContext2D, rect: RectMm, dpi: number): void {
+function drawStamp(
+  ctx: CanvasRenderingContext2D,
+  rect: RectMm,
+  dpi: number,
+  signature?: CanvasImageSource | null,
+): void {
   drawBox(ctx, rect, dpi, { fill: '#ffffff', border: INK, borderMm: 0.4 });
   const k = dpi / 25.4;
   const paddingMm = 3;
@@ -459,6 +467,28 @@ function drawStamp(ctx: CanvasRenderingContext2D, rect: RectMm, dpi: number): vo
     ctx.moveTo(lineStart * k, lineY);
     ctx.lineTo(lineEnd * k, lineY);
     ctx.stroke();
+  }
+
+  // Відсканований підпис медика — поверх лінії, із збереженням пропорцій.
+  if (signature) {
+    const natural =
+      'naturalWidth' in signature
+        ? { w: signature.naturalWidth, h: signature.naturalHeight }
+        : 'codedWidth' in signature
+          ? { w: signature.codedWidth, h: signature.codedHeight }
+          : 'width' in signature
+            ? { w: Number(signature.width), h: Number(signature.height) }
+            : { w: 0, h: 0 };
+    if (natural.w > 0 && natural.h > 0) {
+      const boxW = lineEnd - lineStart;
+      const boxH = rect.hMm * 0.92;
+      const aspect = natural.w / natural.h;
+      const drawH = Math.min(boxH, boxW / aspect);
+      const drawW = drawH * aspect;
+      const centerX = lineStart + boxW / 2;
+      const centerY = rect.yMm + rect.hMm / 2;
+      ctx.drawImage(signature, (centerX - drawW / 2) * k, (centerY - drawH / 2) * k, drawW * k, drawH * k);
+    }
   }
 }
 
@@ -526,7 +556,7 @@ export function drawSheet(ctx: CanvasRenderingContext2D, options: SheetDrawOptio
 
   if (visible.legend) drawLegend(ctx, layout.legend, dpi, options.legendSymbols);
   if (visible.scaleBar) drawScaleBar(ctx, layout.scaleBar, scale, dpi);
-  if (visible.stamp) drawStamp(ctx, layout.stamp, dpi);
+  if (visible.stamp) drawStamp(ctx, layout.stamp, dpi, options.signature);
 }
 
 /** Рядок легенди A3-карти області. */
