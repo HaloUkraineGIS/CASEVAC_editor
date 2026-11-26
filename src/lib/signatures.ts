@@ -21,7 +21,7 @@ const SIGNATURE_FILES: Record<string, string> = {
   'домбровський віталій': 'Vitalii_Dombrovskyi.png',
   'наталія ободець': 'Nataliia_Obodets.png',
   'дарія гусар': 'Daria_Husar.png',
-  'давидов владіслав': 'Vladislav_Davydov.png',
+  'давидов владислав': 'Vladislav_Davydov.png',
   'хайле даніель': 'Daniel_Haile.png',
   'приходько сергій': 'Serhiy_Prykhodko.png',
 };

@@ -515,14 +515,16 @@ export function generateDocument(
 }
 
 /**
- * Очищує частину імені файлу: прибирає символи, заборонені у Windows,
- * керуючі символи та зайві пробіли.
+ * Очищує частину імені файлу: службові символи (заборонені у Windows)
+ * замінюються на '_', зайві пробіли стискаються, кінцеві крапки/пробіли
+ * прибираються (Windows їх обрізає сам).
  */
 function sanitizeFileNamePart(value: string): string {
   return value
-    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .replace(/[. ]+$/g, '');
 }
 
 /**
@@ -557,8 +559,8 @@ export async function exportResponsePlan(
   // фоном; null — тег {sign} лишається порожнім, як раніше.
   const signature = await loadSignaturePng(data.created_by_medic);
 
-  // Ім'я файлу: Casevac_{task_name}_{task_code}.docx
-  const filename = `Casevac_${[route.taskName, route.code].map(sanitizeFileNamePart).filter(Boolean).join('_') || 'route'}.docx`;
+  // Ім'я файлу: ПР-{task_name}-{task_code}.docx
+  const filename = `ПР-${[route.taskName, route.code].map(sanitizeFileNamePart).filter(Boolean).join('-') || 'route'}.docx`;
 
   // Згенерувати і завантажити
   generateDocument(templateBuffer, data, filename, { signature });
