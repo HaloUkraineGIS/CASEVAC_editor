@@ -1211,15 +1211,16 @@ export function RouteBuilderModal({
 
               <div className="form-label">
                 <span className="field-label">
-                  Ділянка розмінування <i className="field-required">*</i>
+                  {siteKind === 'cdsSite' ? 'Майданчик для знищення' : 'Ділянка розмінування'}{' '}
+                  <i className="field-required">*</i>
                 </span>
                 <SearchableSelect
                   value={taskId}
                   options={minefieldOptions}
-                  placeholder="Оберіть task_code"
+                  placeholder={siteKind === 'cdsSite' ? 'Оберіть код майданчика' : 'Оберіть task_code'}
                   searchPlaceholder="Пошук за кодом або назвою"
-                  emptyLabel="Ділянок не знайдено"
-                  ariaLabel="Ділянка розмінування"
+                  emptyLabel={siteKind === 'cdsSite' ? 'Майданчиків не знайдено' : 'Ділянок не знайдено'}
+                  ariaLabel={siteKind === 'cdsSite' ? 'Майданчик для знищення' : 'Ділянка розмінування'}
                   onChange={changeTask}
                 />
               </div>

@@ -24,6 +24,8 @@ import {
 } from '../lib/areaPrintMap';
 import { applyViewScale, waitForViewIdle } from '../lib/printMap';
 import { drawAreaSheet, type AreaLegendRow } from '../lib/printDraw';
+import { topMedic } from '../lib/medicSelection';
+import { loadSignatureImage } from '../lib/signatures';
 import type { FacilityRecord, LonLat } from '../types';
 
 interface AreaMapExportModalProps {
@@ -229,6 +231,20 @@ export function AreaMapExportModal({ region, facilities, onClose }: AreaMapExpor
       .catch((error) => console.warn('North arrow SVG error:', error));
   }, []);
 
+  // Підпис медика, що відвідав найбільше лікарень області.
+  const topMedicName = useMemo(() => topMedic(facilities), [facilities]);
+  const [signatureImg, setSignatureImg] = useState<HTMLImageElement | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setSignatureImg(null);
+    void loadSignatureImage(topMedicName).then((image) => {
+      if (!cancelled) setSignatureImg(image);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [topMedicName]);
+
   // === Попередній перегляд елементів аркуша ===
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -248,8 +264,9 @@ export function AreaMapExportModal({ region, facilities, onClose }: AreaMapExpor
       logo: logoImg,
       northArrow: northImg,
       legendRows,
+      signature: signatureImg,
     });
-  }, [page, layout, title, currentScale, logoImg, northImg, legendRows]);
+  }, [page, layout, title, currentScale, logoImg, northImg, legendRows, signatureImg]);
 
   // === Масштаб ===
   const handleScaleChange = (value: string) => {
@@ -351,6 +368,7 @@ export function AreaMapExportModal({ region, facilities, onClose }: AreaMapExpor
         logo: logoImg,
         northArrow: northImg,
         legendRows,
+        signature: signatureImg,
       });
 
       const jpeg = await new Promise<Blob>((resolve, reject) =>

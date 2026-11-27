@@ -577,6 +577,8 @@ export interface AreaSheetDrawOptions {
   northArrow?: CanvasImageSource | null;
   /** Умовні позначення лише шару медичних закладів. */
   legendRows: AreaLegendRow[];
+  /** Підпис медичного працівника для блока «Погоджено» (прозорий PNG). */
+  signature?: CanvasImageSource | null;
 }
 
 function drawAreaHeader(
@@ -651,7 +653,12 @@ function drawAreaLegend(
  * Статичний блок для паперового підпису: текст стоїть нижче середини блоку,
  * щоб над рискою лишилося місце для підпису після друку.
  */
-function drawAreaApproval(ctx: CanvasRenderingContext2D, rect: RectMm, dpi: number): void {
+function drawAreaApproval(
+  ctx: CanvasRenderingContext2D,
+  rect: RectMm,
+  dpi: number,
+  signature?: CanvasImageSource | null,
+): void {
   drawBox(ctx, rect, dpi, { fill: '#ffffff', border: INK, borderMm: AREA_LINE_MM });
   const k = dpi / 25.4;
   const first = 'Погоджено';
@@ -695,6 +702,27 @@ function drawAreaApproval(ctx: CanvasRenderingContext2D, rect: RectMm, dpi: numb
   ctx.stroke();
 
   ctx.fillText(second, (lineEndMm + gap) * k, textY);
+
+  // Підпис медика — поверх лінії (як на карті маршруту), із збереженням пропорцій.
+  if (signature) {
+    const natural = imageSize(signature);
+    if (natural && natural.width > 0 && natural.height > 0) {
+      const boxW = lineLen;
+      const boxH = rect.hMm * 0.92;
+      const aspect = natural.width / natural.height;
+      const drawH = Math.min(boxH, boxW / aspect);
+      const drawW = drawH * aspect;
+      const centerX = lineStartMm + boxW / 2;
+      const centerY = rect.yMm + rect.hMm / 2;
+      ctx.drawImage(
+        signature,
+        (centerX - drawW / 2) * k,
+        (centerY - drawH / 2) * k,
+        drawW * k,
+        drawH * k,
+      );
+    }
+  }
 }
 
 /**
@@ -703,7 +731,7 @@ function drawAreaApproval(ctx: CanvasRenderingContext2D, rect: RectMm, dpi: numb
  * медичних закладів — підкладка в неї не додається.
  */
 export function drawAreaSheet(ctx: CanvasRenderingContext2D, options: AreaSheetDrawOptions): void {
-  const { page, layout, title, scale, dpi, logo, northArrow, legendRows } = options;
+  const { page, layout, title, scale, dpi, logo, northArrow, legendRows, signature } = options;
 
   const frame = areaMapFrame(page);
   const framePx = toPx(frame, dpi);
@@ -718,6 +746,6 @@ export function drawAreaSheet(ctx: CanvasRenderingContext2D, options: AreaSheetD
 
   drawAreaLegend(ctx, layout.legend, legendRows, dpi);
   drawScaleBar(ctx, layout.scaleBar, scale, dpi);
-  drawAreaApproval(ctx, layout.stamp, dpi);
+  drawAreaApproval(ctx, layout.stamp, dpi, signature);
 }
 

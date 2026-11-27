@@ -16,6 +16,8 @@ const SESSION_KEY = 'casevac.portal.session';
 const PKCE_KEY = 'casevac.portal.pkce';
 /** Скільки часу даємо користувачу на вхід у Portal, перш ніж вважати спробу застарілою. */
 const PENDING_TTL_MS = 10 * 60 * 1000;
+/** За скільки до закінчення токена проактивно завершуємо сесію. */
+const SESSION_EXPIRY_MARGIN_MS = 60_000;
 
 export type AuthStatus = 'demo' | 'restoring' | 'signedOut' | 'signingIn' | 'signedIn' | 'error';
 
@@ -225,6 +227,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setPromptOpen(false);
     setStatus(mode === 'demo' ? 'demo' : 'signedOut');
   }, [mode]);
+
+  /**
+   * Проактивне завершення сесії: за хвилину до закінчення токена виходимо
+   * самі й показуємо власний запит входу, щоб ArcGIS не показував своє
+   * дефолтне вікно логіна/пароля (див. portalToken.ts).
+   */
+  useEffect(() => {
+    if (mode !== 'portal' || !session) return;
+    const delay = Math.max(0, session.expiresAt - Date.now() - SESSION_EXPIRY_MARGIN_MS);
+    const timer = window.setTimeout(() => {
+      sessionStorage.removeItem(SESSION_KEY);
+      sessionStorage.removeItem(PKCE_KEY);
+      setSession(null);
+      setError('Сесія Portal завершилася. Увійдіть ще раз, щоб продовжити роботу.');
+      setStatus('signedOut');
+      setPromptOpen(true);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [mode, session]);
 
   const dismissError = useCallback(() => {
     setError(null);

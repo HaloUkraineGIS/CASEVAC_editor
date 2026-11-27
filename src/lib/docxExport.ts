@@ -17,6 +17,23 @@ import type { FacilityRecord, MinefieldRecord, RouteRecord } from '../types';
 import { createDocxDocumentFromZip } from './docxTemplate';
 import { formatDate, formatDateLongUk } from './format';
 import { loadSignaturePng, type SignaturePng } from './signatures';
+import {
+  DocxImagePack,
+  FALLBACK_TXBX_RE,
+  SHAPE_BLOCK_RE,
+  SIGN_TAG_RE,
+  TXBX_CONTENT_RE,
+  drawingRun,
+  ensurePicSupport,
+  fitInto,
+  runsText,
+  shapeInnerBoxMm,
+  type PlacedImage,
+} from './docxImage';
+
+/** Максимальні габарити підпису для вбудованого `{sign}` (legacy), мм. */
+const SIGN_MAX_W_MM = 34;
+const SIGN_MAX_H_MM = 8;
 
 /** Розширений MinefieldRecord з усіма полями для шаблону. */
 export interface MinefieldTemplateData {
@@ -335,79 +352,21 @@ export function prepareTemplateData(
  * Без підпису (null) текст `sign` прибирається — лишається порожня фігура.
  * Якщо ні фігури, ні тега в шаблоні немає — нічого не робить (false).
  */
-const SIGN_TAG_RE =
-  /<w:r\b[^>]*>(?:(?!<\/w:r>)[\s\S])*?<w:t>\{\s*sign\s*\}<\/w:t>(?:(?!<\/w:r>)[\s\S])*?<\/w:r>/g;
-const SHAPE_BLOCK_RE = /<wps:wsp>[\s\S]*?<\/wps:wsp>/g;
-const TXBX_CONTENT_RE = /<w:txbxContent>[\s\S]*?<\/w:txbxContent>/;
-const FALLBACK_TXBX_RE = /(<v:textbox>\s*<w:txbxContent>)[\s\S]*?(<\/w:txbxContent>\s*<\/v:textbox>)/g;
-const TEXT_RUN_RE = /<w:t[^>]*>([^<]*)<\/w:t>/g;
-const PIC_NAMESPACE = 'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
-/** 1 мм в EMU. */
-const EMU_PER_MM = 36000;
-/** Максимальні габарити підпису в документі для вбудованого `{sign}`, мм. */
-const SIGN_MAX_W_MM = 34;
-const SIGN_MAX_H_MM = 8;
-/** Внутрішні поля фігури за замовчуванням (EMU), якщо bodyPr їх не задає. */
-const DEFAULT_INSETS_EMU = { l: 91440, t: 45720, r: 91440, b: 45720 };
-
-function drawingRun(relId: string, docPrId: number, widthEmu: number, heightEmu: number): string {
-  return (
-    `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">` +
-    `<wp:extent cx="${widthEmu}" cy="${heightEmu}"/>` +
-    `<wp:docPr id="${docPrId}" name="Підпис"/>` +
-    `<wp:cNvGraphicFramePr/>` +
-    `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
-    `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
-    `<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
-    `<pic:nvPicPr><pic:cNvPr id="${docPrId}" name="Підпис"/><pic:cNvPicPr/></pic:nvPicPr>` +
-    `<pic:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
-    `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${widthEmu}" cy="${heightEmu}"/>` +
-    `</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
-    `</pic:pic></a:graphicData></a:graphic>` +
-    `</wp:inline></w:drawing></w:r>`
-  );
-}
-
 export function injectSignatureImage(zip: PizZip, signature: SignaturePng | null): boolean {
   const documentFile = zip.file('word/document.xml');
   const relsFile = zip.file('word/_rels/document.xml.rels');
   const contentTypesFile = zip.file('[Content_Types].xml');
   if (!documentFile || !relsFile || !contentTypesFile) return false;
 
+  const pack = new DocxImagePack(zip, relsFile.asText());
   let xml = documentFile.asText();
   let found = false;
-  let mediaIndex = 0;
-  let relsOut: string | null = null;
 
-  const rels = relsFile.asText();
-  const usedIds = [...rels.matchAll(/Id="rId(\d+)"/g)].map((m) => Number(m[1]));
-  let nextRelId = usedIds.length > 0 ? Math.max(...usedIds) + 1 : 1;
-
-  // Додає PNG у пакет і повертає дані для drawing (relId + розміри в EMU).
-  const addImage = (drawW: number, drawH: number): { relId: string; docPrId: number; widthEmu: number; heightEmu: number } => {
-    if (!signature) throw new Error('addImage без підпису');
-    const relId = `rId${nextRelId + mediaIndex}`;
-    const target = `media/sign${mediaIndex}.png`;
-    zip.file(`word/${target}`, signature.bytes);
-    relsOut = (relsOut ?? rels).replace(
-      '</Relationships>',
-      `<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${target}"/></Relationships>`,
-    );
-    const result = {
-      relId,
-      docPrId: 1000 + mediaIndex,
-      widthEmu: Math.round(drawW * EMU_PER_MM),
-      heightEmu: Math.round(drawH * EMU_PER_MM),
-    };
-    mediaIndex += 1;
-    return result;
-  };
-
-  const fitInto = (maxW: number, maxH: number): { drawW: number; drawH: number } | null => {
-    if (!signature || maxW <= 0 || maxH <= 0) return null;
-    const aspect = signature.width / Math.max(1, signature.height);
-    const drawH = Math.min(maxH, maxW / aspect);
-    return { drawW: drawH * aspect, drawH };
+  const place = (maxW: number, maxH: number): PlacedImage | null => {
+    if (!signature) return null;
+    const fit = fitInto(maxW, maxH, signature.width, signature.height);
+    if (!fit) return null;
+    return pack.addPng(signature.bytes, fit.drawW, fit.drawH);
   };
 
   // 1) Текстові фігури wps:wsp, весь текст яких — `sign` (може бути
@@ -415,24 +374,15 @@ export function injectSignatureImage(zip: PizZip, signature: SignaturePng | null
   xml = xml.replace(SHAPE_BLOCK_RE, (block) => {
     const txbx = block.match(TXBX_CONTENT_RE);
     if (!txbx) return block;
-    const texts = [...txbx[0].matchAll(TEXT_RUN_RE)].map((m) => m[1]);
-    if (texts.join('').trim() !== 'sign') return block;
+    if (runsText(txbx[0]).trim() !== 'sign') return block;
     found = true;
     if (!signature) {
       return block.replace(txbx[0], '<w:txbxContent><w:p><w:r><w:t></w:t></w:r></w:p></w:txbxContent>');
     }
-    const ext = block.match(/<a:ext cx="(\d+)" cy="(\d+)"\/>/);
-    if (!ext) return block;
-    const bodyPr = block.match(/<wps:bodyPr[^>]*>/)?.[0] ?? '';
-    const inset = (name: 'lIns' | 'tIns' | 'rIns' | 'bIns', fallback: number): number => {
-      const m = bodyPr.match(new RegExp(`${name}="(\\d+)"`));
-      return m ? Number(m[1]) : fallback;
-    };
-    const maxW = (Number(ext[1]) - inset('lIns', DEFAULT_INSETS_EMU.l) - inset('rIns', DEFAULT_INSETS_EMU.r)) / EMU_PER_MM;
-    const maxH = (Number(ext[2]) - inset('tIns', DEFAULT_INSETS_EMU.t) - inset('bIns', DEFAULT_INSETS_EMU.b)) / EMU_PER_MM;
-    const fit = fitInto(maxW, maxH);
-    if (!fit) return block;
-    const img = addImage(fit.drawW, fit.drawH);
+    const box = shapeInnerBoxMm(block);
+    if (!box) return block;
+    const img = place(box.maxW, box.maxH);
+    if (!img) return block;
     return block.replace(
       txbx[0],
       () => `<w:txbxContent><w:p>${drawingRun(img.relId, img.docPrId, img.widthEmu, img.heightEmu)}</w:p></w:txbxContent>`,
@@ -443,38 +393,24 @@ export function injectSignatureImage(zip: PizZip, signature: SignaturePng | null
   if (signature) {
     xml = xml.replace(SIGN_TAG_RE, () => {
       found = true;
-      const aspect = signature.width / Math.max(1, signature.height);
-      const drawH = Math.min(SIGN_MAX_H_MM, SIGN_MAX_W_MM / aspect);
-      const img = addImage(drawH * aspect, drawH);
+      const img = place(SIGN_MAX_W_MM, SIGN_MAX_H_MM);
+      if (!img) return '';
       return drawingRun(img.relId, img.docPrId, img.widthEmu, img.heightEmu);
     });
   }
 
-  // 3) VML-fallback тієї ж фігури (mc:Fallback для Word ≤2007): текст `sign`
-  // завжди прибираємо — актуальний вміст малює гілка Choice.
+  // 3) VML-fallback тієї ж фігури (Word ≤2007): текст `sign` прибирається
+  // завжди — актуальний вміст малює гілка Choice.
   xml = xml.replace(FALLBACK_TXBX_RE, (m, open, close) => {
-    const texts = [...m.matchAll(TEXT_RUN_RE)].map((t) => t[1]);
-    if (texts.join('').trim() !== 'sign') return m;
+    if (runsText(m).trim() !== 'sign') return m;
     found = true;
     return `${open}<w:p><w:r><w:t></w:t></w:r></w:p>${close}`;
   });
 
   if (!found) return false;
 
-  // Неймспейс pic є не в усіх шаблонах — додаємо до кореня за потреби.
-  if (!xml.includes('xmlns:pic')) {
-    xml = xml.replace('<w:document', `<w:document ${PIC_NAMESPACE}`);
-  }
-
-  const contentTypes = contentTypesFile.asText();
-  if (!contentTypes.includes('Extension="png"')) {
-    zip.file(
-      '[Content_Types].xml',
-      contentTypes.replace('</Types>', '<Default Extension="png" ContentType="image/png"/></Types>'),
-    );
-  }
-
-  if (relsOut !== null) zip.file('word/_rels/document.xml.rels', relsOut);
+  xml = ensurePicSupport(xml, zip);
+  pack.commit();
   zip.file('word/document.xml', xml);
   return true;
 }

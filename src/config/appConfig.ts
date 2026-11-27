@@ -36,7 +36,7 @@ function defaultRedirectUri(): string {
 }
 
 export const appConfig = {
-  version: '0.5.34',
+  version: '0.5.38',
 
   /**
    * 'demo'  — локальні демонстраційні дані, вхід не потрібен (типово для розробки);
@@ -128,7 +128,7 @@ export const appConfig = {
      * Через скільки місяців без візиту заклад позначається як «потрібен візит».
      * Один місяць — єдиний поріг для карток «Перевірені» й «Потрібен візит».
      */
-    visitStaleMonths: 1,
+    visitStaleMonths: 3,
   },
 
   /**

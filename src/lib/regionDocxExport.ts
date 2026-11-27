@@ -25,6 +25,18 @@ import {
 import { createDocxDocumentFromZip } from './docxTemplate';
 import { readFacilityRegion } from './facilityRegion';
 import { todayIso } from './format';
+import {
+  DocxImagePack,
+  FALLBACK_TXBX_RE,
+  SHAPE_BLOCK_RE,
+  TXBX_CONTENT_RE,
+  drawingRun,
+  ensurePicSupport,
+  fitInto,
+  runsText,
+  shapeInnerBoxMm,
+} from './docxImage';
+import type { PngImage } from './docxImage';
 
 const CONTACT_SHEET_TITLE = 'КОНТАКТНИЙ ЛИСТ ЛІКАРНІ';
 const SIGNATURE_TITLE = 'Складено\\перевірено';
@@ -46,7 +58,17 @@ export interface ExportRegionPlanOptions {
   schema?: FacilitySchema | null;
   /** Шлях до локального шаблону .docx. */
   templatePath: string;
+  /**
+   * PNG-підпис медика для фігури `sign` (за іменем created_by_medic закладу).
+   * Без нього фігура лишається порожньою.
+   */
+  resolveSignature?: RegionSignatureResolver;
 }
+
+/** Пошук PNG-підпису за іменем медика. */
+export type RegionSignatureResolver = (
+  medicName: string,
+) => PngImage | null | Promise<PngImage | null>;
 
 /** Готує дані для шаблону плану області. */
 export function prepareRegionTemplateData(
@@ -125,6 +147,55 @@ function injectFacilityLoop(zip: PizZip): void {
 }
 
 /**
+ * Вставляє PNG-підписи у фігури `sign` уже відрендереного документа
+ * (після розгортання циклу Docxtemplater фігури йдуть у порядку закладів).
+ * Для кожної фігури бере наступний підпис з масиву; якщо підпису немає —
+ * текст `sign` прибирається, лишається порожня фігура.
+ */
+function injectSignaturesInOrder(zip: PizZip, signatures: (PngImage | null)[]): boolean {
+  const documentFile = zip.file('word/document.xml');
+  const relsFile = zip.file('word/_rels/document.xml.rels');
+  if (!documentFile || !relsFile) return false;
+
+  const pack = new DocxImagePack(zip, relsFile.asText());
+  let xml = documentFile.asText();
+  let cursor = 0;
+
+  xml = xml.replace(SHAPE_BLOCK_RE, (shape) => {
+    const txbx = shape.match(TXBX_CONTENT_RE);
+    if (!txbx) return shape;
+    if (runsText(txbx[0]).trim() !== 'sign') return shape;
+    const signature = signatures[cursor] ?? null;
+    cursor += 1;
+    if (!signature) {
+      return shape.replace(txbx[0], '<w:txbxContent><w:p><w:r><w:t></w:t></w:r></w:p></w:txbxContent>');
+    }
+    const box = shapeInnerBoxMm(shape);
+    if (!box) return shape;
+    const fit = fitInto(box.maxW, box.maxH, signature.width, signature.height);
+    if (!fit) return shape;
+    const img = pack.addPng(signature.bytes, fit.drawW, fit.drawH);
+    return shape.replace(
+      txbx[0],
+      () => `<w:txbxContent><w:p>${drawingRun(img.relId, img.docPrId, img.widthEmu, img.heightEmu)}</w:p></w:txbxContent>`,
+    );
+  });
+
+  // VML-fallback тієї ж фігури: текст `sign` прибирається завжди.
+  xml = xml.replace(FALLBACK_TXBX_RE, (m, open: string, close: string) => {
+    if (runsText(m).trim() !== 'sign') return m;
+    return `${open}<w:p><w:r><w:t></w:t></w:r></w:p>${close}`;
+  });
+
+  if (cursor === 0) return false;
+
+  xml = ensurePicSupport(xml, zip);
+  pack.commit();
+  zip.file('word/document.xml', xml);
+  return true;
+}
+
+/**
  * Завантажує шаблон, повторює контактні листи для кожного закладу
  * та зберігає готовий DOCX.
  */
@@ -133,6 +204,7 @@ export async function exportRegionResponsePlan({
   facilities,
   schema,
   templatePath,
+  resolveSignature,
 }: ExportRegionPlanOptions): Promise<void> {
   if (facilities.length === 0) {
     throw new Error('Для вибраної області немає медичних закладів.');
@@ -146,7 +218,21 @@ export async function exportRegionResponsePlan({
   const doc = createDocxDocumentFromZip(zip);
   doc.render(data);
 
-  const blob = doc.getZip().generate({
+  // Підписи медиків — у порядку закладів (як розгортає цикл).
+  const signatures: (PngImage | null)[] = resolveSignature
+    ? await Promise.all(
+        data.facilities.map((facility) =>
+          Promise.resolve(resolveSignature(facility.created_by_medic)).catch((error) => {
+            console.warn('Не вдалося завантажити підпис медика:', facility.created_by_medic, error);
+            return null;
+          }),
+        ),
+      )
+    : data.facilities.map(() => null);
+
+  injectSignaturesInOrder(zip, signatures);
+
+  const blob = zip.generate({
     type: 'blob',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   });

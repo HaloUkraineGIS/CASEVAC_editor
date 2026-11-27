@@ -10,6 +10,7 @@ import {
   groupFacilitiesByRegion,
 } from '../lib/facilityRegion';
 import { exportRegionResponsePlan } from '../lib/regionDocxExport';
+import { loadSignaturePng } from '../lib/signatures';
 import { REGION_TEMPLATE_URL } from '../lib/templates';
 
 const FacilitiesMap = lazy(() =>
@@ -94,6 +95,7 @@ export function AreaPlanPage() {
         facilities: visibleFacilities,
         schema: facilitySchema,
         templatePath: REGION_TEMPLATE_URL,
+        resolveSignature: (medicName) => loadSignaturePng(medicName),
       });
       notify(`План реагування для області «${selectedRegion}» завантажено.`, 'success');
     } catch (error) {
